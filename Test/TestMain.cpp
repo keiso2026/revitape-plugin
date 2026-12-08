@@ -136,13 +136,21 @@ int main()
         setParam (p, P::speedParameterID, (float) speed); setParam (p, P::driveParameterID, drive);
         setParam (p, P::biasParameterID, 0.0f); setParam (p, P::wowParameterID, 0.0f); setParam (p, P::noiseParameterID, 0.0f);
         setParam (p, P::mixParameterID, 100.0f); setParam (p, P::outputParameterID, 0.0f); setParam (p, P::bypassParameterID, 0.0f);
+        // v1.2.0 axes back to their neutral defaults.
+        setParam (p, P::formatParameterID, 1.0f); setParam (p, P::nrParameterID, 0.0f);
+        setParam (p, P::calParameterID, 1.0f); setParam (p, P::eqStdParameterID, 1.0f);
+        setParam (p, P::printThruParameterID, 0.0f); setParam (p, P::azimuthParameterID, 0.0f);
+        setParam (p, P::autoLevelParameterID, 0.0f);
+        setParam (p, P::headParameterID, 0.0f); setParam (p, P::modNoiseParameterID, 0.0f);
+        setParam (p, P::deckParameterID, 0.0f); setParam (p, P::trackParameterID, 0.0f);
+        setParam (p, P::xtalkParameterID, 0.0f);
     };
-    // --- Factory preset count is exactly the SPEC's 14 ---
+    // --- Factory preset count: SPEC 5.3h list of 20 + 5.6's 3 ---
     {
         P p; int count = 0;
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p.getValueTreeState().getParameter (P::presetParameterID))) count = choice->choices.size();
         std::printf ("factory preset count = %d\n", count);
-        check (count == 14, "factory presets == 14 (SPEC section 6)");
+        check (count == 23, "factory presets == 23 (SPEC 5.3h + 5.6)");
     }
     // --- Latency from the 4x oversampler is reported ---
     {
@@ -354,7 +362,7 @@ int main()
         std::printf ("extremes: peak = %.3f, finite = %d\n", r.peak, (int) r.finite);
         check (r.finite && r.peak < 4.0, "all parameters at extremes: finite, bounded output");
     }
-    // --- Factory preset values land (Lo-Fi Reel, Subtle Console Bus) ---
+    // --- Factory preset values land (SPEC 5.3h rows) ---
     {
         P p; p.prepareToPlay (SR, 512);
         // One warm-up render first: the template's applyPresetIfChanged
@@ -362,17 +370,28 @@ int main()
         // does not apply the selector (by design), so clear that state
         // before changing the selector.
         long long idx = 0; render (p, 0.05, 1000.0, 0.3, idx);
-        setParam (p, P::presetParameterID, 12.0f); // Lo-Fi Reel
+        setParam (p, P::presetParameterID, 19.0f); // Lo-Fi Reel
         render (p, 0.1, 1000.0, 0.3, idx);
         bool ok = std::abs (getParam (p, P::driveParameterID) - 12.0f) < 0.01f
                && std::abs (getParam (p, P::biasParameterID) + 20.0f) < 0.01f
                && std::abs (getParam (p, P::wowParameterID) - 35.0f) < 0.01f
                && std::abs (getParam (p, P::noiseParameterID) - 20.0f) < 0.01f
-               && std::abs (getParam (p, P::speedParameterID) - 0.0f) < 0.01f;
-        check (ok, "preset Lo-Fi Reel applies its SPEC values");
-        setParam (p, P::presetParameterID, 13.0f); // Subtle Console Bus
+               && std::abs (getParam (p, P::speedParameterID) - 0.0f) < 0.01f
+               && std::abs (getParam (p, P::printThruParameterID) - 15.0f) < 0.01f
+               && std::abs (getParam (p, P::formatParameterID) - 2.0f) < 0.01f;
+        check (ok, "preset Lo-Fi Reel applies its SPEC 5.3h values");
+        setParam (p, P::presetParameterID, 14.0f); // Hot Print: Cal +9 on 456
         render (p, 0.1, 1000.0, 0.3, idx);
-        check (std::abs (getParam (p, P::mixParameterID) - 70.0f) < 0.01f, "preset Subtle Console Bus sets Mix 70 (SPEC)");
+        check (std::abs (getParam (p, P::calParameterID) - 2.0f) < 0.01f
+            && std::abs (getParam (p, P::machineParameterID) - 2.0f) < 0.01f
+            && std::abs (getParam (p, P::driveParameterID) - 12.0f) < 0.01f, "preset Hot Print sets American Master / Cal +9 / Drive +12 (SPEC 5.3h)");
+        setParam (p, P::presetParameterID, 18.0f); // Vintage Cassette-era Demo
+        render (p, 0.1, 1000.0, 0.3, idx);
+        check (std::abs (getParam (p, P::nrParameterID) - 3.0f) < 0.01f
+            && std::abs (getParam (p, P::wowParameterID) - 20.0f) < 0.01f
+            && std::abs (getParam (p, P::noiseParameterID) - 25.0f) < 0.01f
+            && std::abs (getParam (p, P::machineParameterID) - 4.0f) < 0.01f
+            && std::abs (getParam (p, P::tapeParameterID) - 3.0f) < 0.01f, "preset Vintage Cassette-era Demo sets Swiss Tube / 206 / NR Wide / Wow 20 / Noise 25");
     }
     // --- Instance linking (SPEC section 5.1): two instances in one
     // process, polled directly (the editor timer does this at 15 Hz
@@ -444,6 +463,582 @@ int main()
         std::printf ("link version after settle: %llu -> %llu over 10 poll pairs\n",
                      (unsigned long long) v0, (unsigned long long) v1);
         check (v0 > 0 && v1 == v0, "link settles with no feedback loop (version stable)");
+    }
+    // --- A/B linking (SPEC section 5.2a): the A/B GESTURE is shared
+    // within the link group, but each receiver performs it on its
+    // OWN snapshots. Group C is used here (the 5.1 tests above used
+    // groups A and B; the registry is process-wide). ---
+    {
+        P a, b, g, h;
+        a.prepareToPlay (SR, 512); b.prepareToPlay (SR, 512); g.prepareToPlay (SR, 512); h.prepareToPlay (SR, 512);
+        // Build snapshots while still unlinked (no events publish).
+        // a: A = machine 0 / drive 6, B = machine 2 / drive 10, end on A.
+        setCommon (a, 0, 0, 1, 6.0f);
+        a.setActiveABSlot (1);
+        setParam (a, P::machineParameterID, 2.0f); setParam (a, P::driveParameterID, 10.0f);
+        a.setActiveABSlot (0);
+        // b: A = machine 0 / drive 3, B = machine 1 / drive 8, end on A.
+        setCommon (b, 0, 0, 1, 3.0f);
+        b.setActiveABSlot (1);
+        setParam (b, P::machineParameterID, 1.0f); setParam (b, P::driveParameterID, 8.0f);
+        b.setActiveABSlot (0);
+        // g: A = machine 0 / drive 4, B edits machine 2 / drive 9, end ON B.
+        setCommon (g, 0, 0, 1, 4.0f);
+        g.setActiveABSlot (1);
+        setParam (g, P::machineParameterID, 2.0f); setParam (g, P::driveParameterID, 9.0f);
+        // h: A = drive 5, B edits drive 7, end on A.
+        setCommon (h, 0, 0, 1, 5.0f);
+        h.setActiveABSlot (1);
+        setParam (h, P::driveParameterID, 7.0f);
+        h.setActiveABSlot (0);
+        // Join: a/b in group C with Scope Combination; g/h in group C
+        // with Scope Power Only (receivers that must NOT follow A/B,
+        // and a sender that must NOT publish A/B events).
+        setParam (a, P::linkGroupParameterID, 3.0f); setParam (a, P::linkScopeParameterID, 0.0f);
+        setParam (b, P::linkGroupParameterID, 3.0f); setParam (b, P::linkScopeParameterID, 0.0f);
+        setParam (g, P::linkGroupParameterID, 3.0f); setParam (g, P::linkScopeParameterID, 2.0f);
+        setParam (h, P::linkGroupParameterID, 3.0f); setParam (h, P::linkScopeParameterID, 2.0f);
+        for (int i = 0; i < 3; ++i) { a.pollLink(); b.pollLink(); g.pollLink(); h.pollLink(); }
+        // Power Only sender publishes no A/B event.
+        const auto abV0 = a.getLinkABVersion();
+        h.setActiveABSlot (1); h.pollLink();
+        std::printf ("AB link: version before/after Power Only sender switch = %llu / %llu\n",
+                     (unsigned long long) abV0, (unsigned long long) a.getLinkABVersion());
+        check (a.getLinkABVersion() == abV0, "AB link: Power Only sender does not publish A/B events");
+        h.setActiveABSlot (0); h.pollLink();
+        // Slot switch on a: b must switch too, loading its OWN B
+        // snapshot (machine 1, drive 8 - NOT a's machine 2 / drive 10).
+        a.setActiveABSlot (1);
+        a.pollLink(); b.pollLink();
+        std::printf ("AB link switch: a slot = %d, b slot = %d, b machine = %.0f, b drive = %.1f (a machine = %.0f, a drive = %.1f)\n",
+                     a.getActiveABSlot(), b.getActiveABSlot(), getParam (b, P::machineParameterID),
+                     getParam (b, P::driveParameterID), getParam (a, P::machineParameterID), getParam (a, P::driveParameterID));
+        check (a.getActiveABSlot() == 1 && b.getActiveABSlot() == 1, "AB link: slot switch follows within the group");
+        check (std::abs (getParam (b, P::machineParameterID) - 1.0f) < 0.01f, "AB link: receiver Machine follows its OWN B snapshot");
+        check (std::abs (getParam (b, P::driveParameterID) - 8.0f) < 0.01f, "AB link: receiver Drive follows its OWN B snapshot (not the sender's)");
+        check (std::abs (getParam (a, P::machineParameterID) - 2.0f) < 0.01f
+            && std::abs (getParam (a, P::driveParameterID) - 10.0f) < 0.01f, "AB link: sender keeps its own values (no receiver write-back)");
+        // Regression: snapshots captured before joining hold the Off
+        // defaults for Link Group/Scope; an A/B slot load must not
+        // drop either instance out of its group (SPEC 5.1 setup rule).
+        check (std::abs (getParam (a, P::linkGroupParameterID) - 3.0f) < 0.01f
+            && std::abs (getParam (b, P::linkGroupParameterID) - 3.0f) < 0.01f
+            && std::abs (getParam (b, P::linkScopeParameterID) - 0.0f) < 0.01f, "AB link: slot load preserves Link Group/Scope on sender and receiver");
+        // A->B copy on a: b copies its OWN A into its OWN B.
+        a.copyABSlotAToB();
+        a.pollLink(); b.pollLink();
+        auto slotVal = [] (P& p, int slot, const char* id)
+        {
+            const auto& s = p.getABSlot (slot);
+            auto it = s.values.find (id);
+            return it != s.values.end() ? it->second : -999.0f;
+        };
+        std::printf ("AB link copy: a B drive = %.1f | b A drive = %.1f, b B drive = %.1f, b A machine = %.0f, b B machine = %.0f\n",
+                     slotVal (a, 1, P::driveParameterID), slotVal (b, 0, P::driveParameterID),
+                     slotVal (b, 1, P::driveParameterID), slotVal (b, 0, P::machineParameterID),
+                     slotVal (b, 1, P::machineParameterID));
+        check (std::abs (slotVal (a, 1, P::driveParameterID) - 6.0f) < 0.01f, "AB link: sender copy puts its own A into its B");
+        check (std::abs (slotVal (b, 1, P::driveParameterID) - slotVal (b, 0, P::driveParameterID)) < 0.01f
+            && std::abs (slotVal (b, 1, P::driveParameterID) - 3.0f) < 0.01f, "AB link: receiver copy puts its OWN A drive into its B");
+        check (std::abs (slotVal (b, 1, P::machineParameterID) - slotVal (b, 0, P::machineParameterID)) < 0.01f, "AB link: receiver copy matches its own A for synced parameters");
+        // Switch back to A: b follows; g (Power Only) must NOT follow.
+        a.setActiveABSlot (0);
+        a.pollLink(); b.pollLink(); g.pollLink();
+        std::printf ("AB link switch back: b slot = %d, g slot = %d, g machine = %.0f\n",
+                     b.getActiveABSlot(), g.getActiveABSlot(), getParam (g, P::machineParameterID));
+        check (b.getActiveABSlot() == 0, "AB link: switch back to A follows within the group");
+        check (g.getActiveABSlot() == 1 && std::abs (getParam (g, P::machineParameterID) - 2.0f) < 0.01f, "AB link: Power Only instance does NOT follow A/B events");
+        // Events settle: no feedback loop in either version counter.
+        const auto vP0 = a.getLinkGroupVersion(); const auto vAB1 = a.getLinkABVersion();
+        for (int i = 0; i < 10; ++i) { a.pollLink(); b.pollLink(); g.pollLink(); h.pollLink(); }
+        std::printf ("AB link settle: param version %llu -> %llu, AB version %llu -> %llu\n",
+                     (unsigned long long) vP0, (unsigned long long) a.getLinkGroupVersion(),
+                     (unsigned long long) vAB1, (unsigned long long) a.getLinkABVersion());
+        check (a.getLinkGroupVersion() == vP0 && a.getLinkABVersion() == vAB1, "AB link: versions settle (no event / feedback loop)");
+    }
+    // --- Auto Level (SPEC section 5.2b): model-derived compensation,
+    // measured with the reference signal itself (1 kHz sine at
+    // -18 dBFS RMS), so the compensated output must land back on the
+    // Drive = 0 output within +/-0.5 dB. refreshAutoLevelCompensation
+    // is called directly, as the AsyncUpdater path does in real use.
+    {
+        const double refAmp = std::sqrt (2.0) * std::pow (10.0, -18.0 / 20.0); // -18 dBFS RMS
+        auto outDb = [&] (P& p)
+        {
+            long long idx = 0; auto x = collect (p, 0.4, 0.5, 1000.0, refAmp, idx);
+            double sum = 0; for (float v : x) sum += (double) v * v;
+            return 20.0 * std::log10 (std::sqrt (sum / (double) x.size()));
+        };
+        // Baseline: 456 / 15 ips, Drive 0, Auto Level ON -> comp 0.
+        P p0; p0.prepareToPlay (SR, 512); setCommon (p0, 0, 0, 1, 0.0f);
+        setParam (p0, P::autoLevelParameterID, 1.0f); p0.refreshAutoLevelCompensation();
+        const float comp0 = p0.getAutoLevelCompensationDb();
+        const double baseDb = outDb (p0);
+        std::printf ("Auto Level: comp @456 Drive 0 = %.2f dB, baseline out = %.2f dBFS RMS\n", comp0, baseDb);
+        check (std::abs (comp0) < 0.01f, "Auto Level: compensation is 0 dB at Drive 0");
+        // 456 at Drive +6 and +12.
+        auto compCase = [&] (int tape, float drive, float& compOut)
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, tape, 1, drive);
+            setParam (p, P::autoLevelParameterID, 1.0f); p.refreshAutoLevelCompensation();
+            compOut = p.getAutoLevelCompensationDb();
+            return outDb (p);
+        };
+        float comp456at6 = 0, comp456at12 = 0, compGP9at12 = 0;
+        const double out6 = compCase (0, 6.0f, comp456at6);
+        const double out12 = compCase (0, 12.0f, comp456at12);
+        const double outGP9 = compCase (1, 12.0f, compGP9at12);
+        // Per-tape baseline for GP9 (v1.2.0): the SPEC 5.2 definition
+        // is a ratio at the SAME settings vs Drive 0, and with the
+        // Cal axis a tape's absolute Drive-0 level legitimately
+        // shifts (GP9 at Cal +6 runs 3 dB under its +9 standard -
+        // that is what alignment means). So GP9 is compared against
+        // GP9's own Drive-0 output, not 456's.
+        double baseGP9;
+        {
+            P pg; pg.prepareToPlay (SR, 512); setCommon (pg, 0, 1, 1, 0.0f);
+            setParam (pg, P::autoLevelParameterID, 1.0f); pg.refreshAutoLevelCompensation();
+            baseGP9 = outDb (pg);
+        }
+        std::printf ("Auto Level ON: 456 +6 comp = %.2f dB, out err = %+.2f dB | 456 +12 comp = %.2f dB, out err = %+.2f dB | GP9 +12 comp = %.2f dB, out err vs own baseline = %+.2f dB (GP9 Drive-0 baseline %.2f vs 456 %.2f dBFS)\n",
+                     comp456at6, out6 - baseDb, comp456at12, out12 - baseDb, compGP9at12, outGP9 - baseGP9, baseGP9, baseDb);
+        check (std::abs (out6 - baseDb) <= 0.5, "Auto Level ON: 456 Drive +6 output within +/-0.5 dB of Drive 0");
+        check (std::abs (out12 - baseDb) <= 0.5, "Auto Level ON: 456 Drive +12 output within +/-0.5 dB of Drive 0");
+        check (std::abs (outGP9 - baseGP9) <= 0.5, "Auto Level ON: GP9 Drive +12 output within +/-0.5 dB of its own Drive 0");
+        check (comp456at12 < -3.0f && comp456at12 >= -24.0f, "Auto Level: 456 +12 compensation is a meaningful pull-down inside the clamp");
+        // Signed comparison (compensation values are negative):
+        // GP9's later saturation lets its level rise closer to the
+        // full Drive amount, so its compensation value is the
+        // smaller (more negative) of the two. See PROGRESS.md.
+        check (compGP9at12 < comp456at12, "Auto Level: GP9 compensation smaller (more negative) than 456 at Drive +12");
+        // OFF: the same Drive +12 rises as in v1.0.0 (no compensation).
+        P pOff; pOff.prepareToPlay (SR, 512); setCommon (pOff, 0, 0, 1, 12.0f);
+        setParam (pOff, P::autoLevelParameterID, 0.0f); pOff.refreshAutoLevelCompensation();
+        const double outOff = outDb (pOff);
+        std::printf ("Auto Level OFF: 456 +12 out rise vs baseline = %+.2f dB (comp = %.2f dB)\n", outOff - baseDb, pOff.getAutoLevelCompensationDb());
+        check (outOff - baseDb > 5.0, "Auto Level OFF: Drive +12 output rises as in v1.0.0");
+        // Drive below 0 is NOT boosted: compensation clamps at 0 and
+        // the ON output matches the OFF output at Drive -6.
+        P pNegOn; pNegOn.prepareToPlay (SR, 512); setCommon (pNegOn, 0, 0, 1, -6.0f);
+        setParam (pNegOn, P::autoLevelParameterID, 1.0f); pNegOn.refreshAutoLevelCompensation();
+        const float compNeg = pNegOn.getAutoLevelCompensationDb();
+        const double outNegOn = outDb (pNegOn);
+        P pNegOff; pNegOff.prepareToPlay (SR, 512); setCommon (pNegOff, 0, 0, 1, -6.0f);
+        const double outNegOff = outDb (pNegOff);
+        std::printf ("Auto Level: comp @Drive -6 = %.2f dB, ON out = %.2f, OFF out = %.2f dBFS RMS\n", compNeg, outNegOn, outNegOff);
+        check (std::abs (compNeg) < 0.01f, "Auto Level: compensation clamps to 0 dB for Drive below 0 (no boost)");
+        check (std::abs (outNegOn - outNegOff) <= 0.5, "Auto Level: Drive -6 output unchanged by Auto Level");
+        // Toggling Auto Level during playback does not click (the
+        // compensation gain ramps over ~50 ms).
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 12.0f);
+            setParam (p, P::autoLevelParameterID, 0.0f); p.refreshAutoLevelCompensation();
+            const int bs = 512; juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer m;
+            long long idx = 0; float prev = 0; double steadyMax = 0, toggleMax = 0; bool havePrev = false;
+            auto runBlock = [&] (bool measureSteady, bool measureToggle)
+            {
+                buf.clear();
+                for (int n = 0; n < bs; ++n) { float s = (float) (0.5 * std::sin (2 * 3.141592653589793 * 1000.0 * idx / SR)); buf.setSample (0, n, s); buf.setSample (1, n, s); ++idx; }
+                p.processBlock (buf, m);
+                for (int n = 0; n < bs; ++n) { float v = buf.getSample (0, n); if (havePrev) { double d = std::abs ((double) v - prev); if (measureSteady) steadyMax = std::max (steadyMax, d); if (measureToggle) toggleMax = std::max (toggleMax, d); } prev = v; havePrev = true; }
+            };
+            for (int b = 0; b < 60; ++b) runBlock (b >= 50, false);
+            setParam (p, P::autoLevelParameterID, 1.0f); p.refreshAutoLevelCompensation();
+            for (int b = 0; b < 12; ++b) runBlock (false, true);
+            std::printf ("Auto Level toggle: max sample step steady = %.4f, after toggle = %.4f\n", steadyMax, toggleMax);
+            // Threshold note: the v1.0 tests' 0.20 absolute bound was
+            // calibrated at Drive +6; at Drive +12 the steady-state
+            // step itself is ~0.24 (harder saturation, steeper
+            // waveform), so the no-click criterion here is relative:
+            // the toggle step must stay within 1.5x the steady step
+            // (and under a loose 0.30 absolute bound).
+            check (toggleMax < 0.30 && toggleMax < steadyMax * 1.5, "Auto Level: toggling during playback does not click");
+        }
+    }
+    // === v1.2.0 TESTS (SPEC section 5.3i) ===
+    // --- v1.0.0 state still loads: machine/tape indices keep their
+    // v1.0.0 meaning (state is index-based), and a state block saved
+    // with the OLD choice indices restores the same indices now
+    // that the choice lists have been extended by appending. ---
+    {
+        P p; p.prepareToPlay (SR, 512);
+        setParam (p, P::machineParameterID, 2.0f); // v1.0 "American"
+        setParam (p, P::tapeParameterID, 2.0f);    // v1.0 "911"
+        juce::MemoryBlock state; p.getStateInformation (state);
+        P q; q.prepareToPlay (SR, 512);
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        std::printf ("state compat: restored machine = %.0f, tape = %.0f\n",
+                     getParam (q, P::machineParameterID), getParam (q, P::tapeParameterID));
+        check (std::abs (getParam (q, P::machineParameterID) - 2.0f) < 0.01f
+            && std::abs (getParam (q, P::tapeParameterID) - 2.0f) < 0.01f, "v1.0.0 state loads with machine/tape indices unchanged");
+        int machineChoices = 0, tapeChoices = 0; juce::String machine2, tape3, tape4;
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (q.getValueTreeState().getParameter (P::machineParameterID))) { machineChoices = c->choices.size(); machine2 = c->choices[2]; }
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (q.getValueTreeState().getParameter (P::tapeParameterID))) { tapeChoices = c->choices.size(); tape3 = c->choices[3]; tape4 = c->choices[4]; }
+        std::printf ("choices: machines = %d (index 2 = %s), tapes = %d (3 = %s, 4 = %s)\n",
+                     machineChoices, machine2.toRawUTF8(), tapeChoices, tape3.toRawUTF8(), tape4.toRawUTF8());
+        check (machineChoices == 7 && machine2 == "American Master", "machine choices: 7 entries, index 2 is American Master (v1.0 American relabelled)");
+        check (tapeChoices == 5 && tape3 == "206" && tape4 == "111", "tape choices: 5 entries, appended 206 and 111");
+    }
+    // --- Hiss ordering by Format: Half < Quarter < Multi ---
+    {
+        double rms[3]; const int order[3] = { 0, 1, 2 }; // Multi, Half, Quarter
+        for (int i = 0; i < 3; ++i)
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 0.0f);
+            setParam (p, P::noiseParameterID, 50.0f); setParam (p, P::formatParameterID, (float) order[i]);
+            long long idx = 0; render (p, 0.3, 1000.0, 0.0, idx); // settle
+            auto r = render (p, 0.5, 1000.0, 0.0, idx);
+            rms[i] = r.rms;
+        }
+        std::printf ("hiss RMS @Noise 50: Multi = %.6f, Half = %.6f, Quarter = %.6f\n", rms[0], rms[1], rms[2]);
+        check (rms[1] < rms[2] && rms[2] < rms[0], "hiss ordering Half < Quarter < Multi (SPEC 5.3d)");
+    }
+    // --- NR: hiss reduction in silence (Noise 50) and reference
+    // pass-through within +/-0.5 dB at Drive 0 (SPEC 5.3e/i) ---
+    {
+        auto silenceRms = [&] (int nr)
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 0.0f);
+            setParam (p, P::noiseParameterID, 50.0f); setParam (p, P::nrParameterID, (float) nr);
+            long long idx = 0; render (p, 0.4, 1000.0, 0.0, idx);
+            auto r = render (p, 0.5, 1000.0, 0.0, idx);
+            return r.rms;
+        };
+        const double off = silenceRms (0);
+        const double redA = 20.0 * std::log10 (off / std::max (1e-9, silenceRms (1)));
+        const double redSR = 20.0 * std::log10 (off / std::max (1e-9, silenceRms (2)));
+        const double redWide = 20.0 * std::log10 (off / std::max (1e-9, silenceRms (3)));
+        std::printf ("NR hiss reduction @Noise 50: NR A = %.1f dB, NR SR = %.1f dB, NR Wide = %.1f dB (off RMS = %.6f)\n",
+                     redA, redSR, redWide, off);
+        check (redA >= 4.0, "NR A reduces silence hiss by >= 4 dB");
+        check (redSR >= 8.0, "NR SR reduces silence hiss by >= 8 dB");
+        check (redWide >= 10.0, "NR Wide reduces silence hiss by >= 10 dB");
+        // Reference pass-through: 1 kHz at -18 dBFS RMS, Drive 0.
+        const double refAmp = std::sqrt (2.0) * std::pow (10.0, -18.0 / 20.0);
+        auto refRms = [&] (int nr)
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 0.0f);
+            setParam (p, P::nrParameterID, (float) nr);
+            long long idx = 0; auto x = collect (p, 0.4, 0.5, 1000.0, refAmp, idx);
+            double sum = 0; for (float v : x) sum += (double) v * v;
+            return std::sqrt (sum / (double) x.size());
+        };
+        const double base = refRms (0);
+        for (int nr = 1; nr <= 3; ++nr)
+        {
+            const double err = 20.0 * std::log10 (refRms (nr) / base);
+            std::printf ("NR pass-through @1kHz -18dBFS: type %d error = %+.2f dB\n", nr, err);
+            check (std::abs (err) <= 0.5, "NR encode+decode cancels at the reference level within +/-0.5 dB");
+        }
+    }
+    // --- Cal: +9 raises THD vs +6 on 456, +3 lowers it (SPEC 5.3f) ---
+    {
+        auto thdCal = [&] (float cal)
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 8.0f);
+            setParam (p, P::calParameterID, cal);
+            return thdOf (p, 1000.0, 0.5);
+        };
+        const double t3 = thdCal (0.0f), t6 = thdCal (1.0f), t9 = thdCal (2.0f);
+        std::printf ("THD @456 Drive +8: Cal +3 = %.4f, +6 = %.4f, +9 = %.4f\n", t3, t6, t9);
+        check (t9 > t6, "Cal +9 raises THD vs +6 on 456 at the same Drive");
+        check (t3 < t6, "Cal +3 lowers THD vs +6 on 456 at the same Drive");
+    }
+    // --- EQ Std: 12 kHz gain changes measurably at 15 ips, less
+    // at 30 ips (SPEC 5.3f) ---
+    {
+        auto eqDiff = [&] (int speed)
+        {
+            P pn; pn.prepareToPlay (SR, 512); setCommon (pn, 0, 0, speed, 0.0f); setParam (pn, P::eqStdParameterID, 0.0f);
+            const double gNab = gainAtFreq (pn, 12000.0, 0.25);
+            P pi; pi.prepareToPlay (SR, 512); setCommon (pi, 0, 0, speed, 0.0f); setParam (pi, P::eqStdParameterID, 1.0f);
+            const double gIec = gainAtFreq (pi, 12000.0, 0.25);
+            return std::abs (20.0 * std::log10 (gNab / gIec));
+        };
+        const double d15 = eqDiff (1), d30 = eqDiff (2);
+        std::printf ("EQ Std |NAB-IEC| @12kHz: 15 ips = %.2f dB, 30 ips = %.2f dB\n", d15, d30);
+        check (d15 > 0.3, "EQ Std changes 12 kHz gain measurably at 15 ips");
+        check (d30 < d15, "EQ Std effect at 12 kHz is smaller at 30 ips than at 15 ips");
+    }
+    // --- Print-Thru: ghost energy in the 0.7-1.1 s window after a
+    // short burst ends, at 100; none at 0 (SPEC 5.3f) ---
+    {
+        auto ghostRms = [&] (float printPct)
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 6.0f);
+            setParam (p, P::printThruParameterID, printPct);
+            const int bs = 512; juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer m;
+            long long idx = 0; std::vector<float> out;
+            const int totalBlocks = (int) std::ceil (1.7 * SR / bs);
+            const int burstSamples = (int) (0.3 * SR);
+            for (int b = 0; b < totalBlocks; ++b)
+            {
+                buf.clear();
+                for (int n = 0; n < bs; ++n) { const double amp = idx < burstSamples ? 0.5 : 0.0; float s = (float) (amp * std::sin (2 * 3.141592653589793 * 1000.0 * idx / SR)); buf.setSample (0, n, s); buf.setSample (1, n, s); ++idx; }
+                p.processBlock (buf, m);
+                for (int n = 0; n < bs; ++n) out.push_back (buf.getSample (0, n));
+            }
+            // Window: 0.7..1.1 s after the burst end (0.3 s), less a
+            // small guard for the oversampler latency.
+            const int from = (int) ((0.3 + 0.7) * SR), to = (int) ((0.3 + 1.1) * SR);
+            double sum = 0; long long cnt = 0;
+            for (int n = from; n < to && n < (int) out.size(); ++n) { sum += (double) out[(size_t) n] * out[(size_t) n]; ++cnt; }
+            return std::sqrt (sum / (double) std::max<long long> (1, cnt));
+        };
+        const double g100 = ghostRms (100.0f), g0 = ghostRms (0.0f);
+        std::printf ("print-through ghost RMS in 0.7-1.1 s window: Print 100 = %.6f, Print 0 = %.8f\n", g100, g0);
+        check (g100 > 0.0005, "Print-Thru 100 produces measurable ghost energy after a burst");
+        check (g0 < 0.0001, "Print-Thru 0 produces no ghost");
+    }
+    // --- Azimuth: +50 splits the channels' 12 kHz gains; 0 is
+    // transparent (L/R gains equal) (SPEC 5.3f) ---
+    {
+        auto gainChannel = [&] (P& p, double freq, double amp, int ch)
+        {
+            const int bs = 512; juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer m;
+            long long idx = 0; std::vector<float> out;
+            const int blocks = (int) std::ceil (0.75 * SR / bs);
+            for (int b = 0; b < blocks; ++b)
+            {
+                buf.clear();
+                for (int n = 0; n < bs; ++n) { float s = (float) (amp * std::sin (2 * 3.141592653589793 * freq * idx / SR)); buf.setSample (0, n, s); buf.setSample (1, n, s); ++idx; }
+                p.processBlock (buf, m);
+                if (b >= blocks / 2) for (int n = 0; n < bs; ++n) out.push_back (buf.getSample (ch, n));
+            }
+            double sum = 0; for (float v : out) sum += (double) v * v;
+            return std::sqrt (sum / (double) out.size()) / (amp / std::sqrt (2.0));
+        };
+        P p50; p50.prepareToPlay (SR, 512); setCommon (p50, 0, 0, 1, 0.0f); setParam (p50, P::azimuthParameterID, 50.0f);
+        const double gL = gainChannel (p50, 12000.0, 0.25, 0);
+        P p50b; p50b.prepareToPlay (SR, 512); setCommon (p50b, 0, 0, 1, 0.0f); setParam (p50b, P::azimuthParameterID, 50.0f);
+        const double gR = gainChannel (p50b, 12000.0, 0.25, 1);
+        std::printf ("Azimuth +50 @12kHz: gain L = %.3f, gain R = %.3f (diff %.2f dB)\n",
+                     gL, gR, std::abs (20.0 * std::log10 (gL / gR)));
+        check (std::abs (20.0 * std::log10 (gL / gR)) > 1.0, "Azimuth +50 makes the channels' 12 kHz gains differ");
+        P p0; p0.prepareToPlay (SR, 512); setCommon (p0, 0, 0, 1, 0.0f);
+        const double g0L = gainChannel (p0, 12000.0, 0.25, 0);
+        P p0b; p0b.prepareToPlay (SR, 512); setCommon (p0b, 0, 0, 1, 0.0f);
+        const double g0R = gainChannel (p0b, 12000.0, 0.25, 1);
+        std::printf ("Azimuth 0 @12kHz: gain L = %.3f, gain R = %.3f\n", g0L, g0R);
+        check (std::abs (20.0 * std::log10 (g0L / g0R)) < 0.1, "Azimuth 0 is transparent (channels equal)");
+    }
+    // --- Crosstalk: L-only signal bleeds into R, less in Half
+    // than in Multi (SPEC 5.3d) ---
+    {
+        auto bleedRms = [&] (int format)
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 0.0f);
+            setParam (p, P::formatParameterID, (float) format);
+            const int bs = 512; juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer m;
+            long long idx = 0; double sum = 0; long long cnt = 0;
+            const int blocks = (int) std::ceil (0.8 * SR / bs);
+            for (int b = 0; b < blocks; ++b)
+            {
+                buf.clear();
+                for (int n = 0; n < bs; ++n) { float s = (float) (0.5 * std::sin (2 * 3.141592653589793 * 1000.0 * idx / SR)); buf.setSample (0, n, s); buf.setSample (1, n, 0.0f); ++idx; }
+                p.processBlock (buf, m);
+                if (b >= blocks / 2) for (int n = 0; n < bs; ++n) { const double v = buf.getSample (1, n); sum += v * v; ++cnt; }
+            }
+            return std::sqrt (sum / (double) std::max<long long> (1, cnt));
+        };
+        const double bleedMulti = bleedRms (0), bleedHalf = bleedRms (1);
+        std::printf ("crosstalk bleed into R @1kHz: Multi = %.6f, Half = %.6f\n", bleedMulti, bleedHalf);
+        check (bleedMulti > 0.0002, "crosstalk: L-only signal measurably bleeds into R (Multi)");
+        check (bleedHalf < bleedMulti, "crosstalk: bleed in Half is lower than in Multi");
+    }
+    // --- All 23 presets apply and produce finite output ---
+    {
+        P p; p.prepareToPlay (SR, 512);
+        long long idx = 0; render (p, 0.05, 1000.0, 0.3, idx); // warm-up (state restore)
+        bool allOk = true;
+        for (int i = 0; i < 23; ++i)
+        {
+            setParam (p, P::presetParameterID, (float) i);
+            auto r = render (p, 0.15, 1000.0, 0.4, idx);
+            if (! r.finite) { allOk = false; std::printf ("preset %d produced non-finite output\n", i); }
+        }
+        check (allOk, "all 23 factory presets apply and produce finite output");
+    }
+    // --- SPEC 5.6 preset revisions / additions land ---
+    {
+        P p; p.prepareToPlay (SR, 512);
+        long long idx = 0; render (p, 0.05, 1000.0, 0.3, idx);
+        setParam (p, P::presetParameterID, 1.0f); // 50s American Master
+        render (p, 0.1, 1000.0, 0.3, idx);
+        check (std::abs (getParam (p, P::noiseParameterID) - 12.0f) < 0.01f, "5.6: preset 50s American Master sets Noise 12");
+        setParam (p, P::presetParameterID, 20.0f); // Overdub Sync
+        render (p, 0.1, 1000.0, 0.3, idx);
+        check (std::abs (getParam (p, P::headParameterID) - 1.0f) < 0.01f
+            && std::abs (getParam (p, P::noiseParameterID) - 10.0f) < 0.01f
+            && std::abs (getParam (p, P::modNoiseParameterID) - 30.0f) < 0.01f
+            && std::abs (getParam (p, P::machineParameterID) - 1.0f) < 0.01f, "5.6: preset Overdub Sync sets Head Sync / Noise 10 / Mod 30 / Japanese MTR");
+        setParam (p, P::presetParameterID, 21.0f); // 70s Raw Multitrack
+        render (p, 0.1, 1000.0, 0.3, idx);
+        check (std::abs (getParam (p, P::machineParameterID) - 5.0f) < 0.01f
+            && std::abs (getParam (p, P::tapeParameterID) - 3.0f) < 0.01f
+            && std::abs (getParam (p, P::noiseParameterID) - 30.0f) < 0.01f
+            && std::abs (getParam (p, P::modNoiseParameterID) - 60.0f) < 0.01f
+            && std::abs (getParam (p, P::nrParameterID) - 0.0f) < 0.01f, "5.6: preset 70s Raw Multitrack sets American MTR / 206 / Noise 30 / Mod 60 / NR Off");
+        setParam (p, P::presetParameterID, 22.0f); // Hot Vocal Print
+        render (p, 0.1, 1000.0, 0.3, idx);
+        check (std::abs (getParam (p, P::calParameterID) - 2.0f) < 0.01f
+            && std::abs (getParam (p, P::driveParameterID) - 14.0f) < 0.01f
+            && std::abs (getParam (p, P::machineParameterID) - 2.0f) < 0.01f, "5.6: preset Hot Vocal Print sets American Master / Cal +9 / Drive +14");
+    }
+    // --- Link Combination (v1.2.0): Format / NR / Cal / EQ Std
+    // sync; Print-Thru / Azimuth do NOT (SPEC 5.3d/e/f). Group B
+    // is reused with two fresh instances. ---
+    {
+        P a, b;
+        a.prepareToPlay (SR, 512); b.prepareToPlay (SR, 512);
+        setParam (a, P::linkGroupParameterID, 2.0f); setParam (a, P::linkScopeParameterID, 0.0f);
+        setParam (b, P::linkGroupParameterID, 2.0f); setParam (b, P::linkScopeParameterID, 0.0f);
+        for (int i = 0; i < 3; ++i) { a.pollLink(); b.pollLink(); } // join / settle
+        setParam (a, P::formatParameterID, 0.0f); setParam (a, P::nrParameterID, 2.0f);
+        setParam (a, P::calParameterID, 2.0f); setParam (a, P::eqStdParameterID, 0.0f);
+        setParam (a, P::printThruParameterID, 40.0f); setParam (a, P::azimuthParameterID, 30.0f);
+        a.pollLink(); b.pollLink();
+        std::printf ("link v1.2: b format = %.0f, nr = %.0f, cal = %.0f, eq = %.0f, print = %.1f, azimuth = %.1f\n",
+                     getParam (b, P::formatParameterID), getParam (b, P::nrParameterID), getParam (b, P::calParameterID),
+                     getParam (b, P::eqStdParameterID), getParam (b, P::printThruParameterID), getParam (b, P::azimuthParameterID));
+        check (std::abs (getParam (b, P::formatParameterID) - 0.0f) < 0.01f
+            && std::abs (getParam (b, P::nrParameterID) - 2.0f) < 0.01f
+            && std::abs (getParam (b, P::calParameterID) - 2.0f) < 0.01f
+            && std::abs (getParam (b, P::eqStdParameterID) - 0.0f) < 0.01f, "link Combination syncs Format/NR/Cal/EQ Std");
+        check (std::abs (getParam (b, P::printThruParameterID) - 0.0f) < 0.01f
+            && std::abs (getParam (b, P::azimuthParameterID) - 0.0f) < 0.01f, "link Combination does NOT sync Print-Thru/Azimuth");
+    }
+    // === v1.2.0 TESTS (SPEC 5.4: meter + deck crosstalk) ===
+    // --- Tape Level meter: rises with signal, falls in silence ---
+    {
+        P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 0.0f);
+        long long idx = 0; render (p, 0.4, 1000.0, 0.5, idx);
+        const float lvlSignal = p.getTapeMeterLevelDb();
+        render (p, 1.2, 1000.0, 0.0, idx);
+        const float lvlSilence = p.getTapeMeterLevelDb();
+        std::printf ("meter: level with 1kHz amp 0.5 = %.1f dB, after 1.2 s silence = %.1f dB (peak hold %.1f)\n",
+                     lvlSignal, lvlSilence, p.getTapeMeterPeakDb());
+        check (lvlSignal > -5.0f, "Tape Level meter rises with signal (post-Drive, pre-saturation)");
+        check (lvlSilence < -15.0f, "Tape Level meter falls back in silence (VU release)");
+    }
+    // --- Deck crosstalk (SPEC 5.4b): instances processed
+    // sequentially per block, as the SPEC's test note allows. ---
+    {
+        auto setupDeck = [&] (P& p, float deck, float track, float xtalk)
+        {
+            p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 0.0f);
+            setParam (p, P::formatParameterID, 0.0f); // Multi
+            setParam (p, P::deckParameterID, deck); setParam (p, P::trackParameterID, track);
+            setParam (p, P::xtalkParameterID, xtalk);
+        };
+        auto runDeck = [&] (std::vector<P*> procs, double seconds, double& senderRms, std::vector<double>& outRms)
+        {
+            const int bs = 512; const int blocks = (int) std::ceil (seconds * SR / bs);
+            std::vector<juce::AudioBuffer<float>> bufs (procs.size(), juce::AudioBuffer<float> (2, bs));
+            juce::MidiBuffer m; long long idx = 0;
+            std::vector<double> sums (procs.size(), 0.0); std::vector<long long> cnts (procs.size(), 0);
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (size_t pi = 0; pi < procs.size(); ++pi)
+                {
+                    auto& buf = bufs[pi]; buf.clear();
+                    if (pi == 0)
+                        for (int n = 0; n < bs; ++n) { float s = (float) (0.5 * std::sin (2 * 3.141592653589793 * 1000.0 * (idx + n) / SR)); buf.setSample (0, n, s); buf.setSample (1, n, s); }
+                    procs[pi]->processBlock (buf, m);
+                    if (b >= blocks / 2)
+                        for (int n = 0; n < bs; ++n) { const double v = buf.getSample (0, n); sums[pi] += v * v; ++cnts[pi]; }
+                }
+                idx += bs;
+            }
+            senderRms = std::sqrt (sums[0] / (double) std::max<long long> (1, cnts[0]));
+            outRms.assign (procs.size(), 0.0);
+            for (size_t pi = 0; pi < procs.size(); ++pi) outRms[pi] = std::sqrt (sums[pi] / (double) std::max<long long> (1, cnts[pi]));
+        };
+        // Scenario 1: Deck A tracks 5 (sender), 6, 7 + Deck B track 6.
+        {
+            P s, r6, r7, rb;
+            setupDeck (s, 1.0f, 5.0f, 100.0f); setupDeck (r6, 1.0f, 6.0f, 100.0f);
+            setupDeck (r7, 1.0f, 7.0f, 100.0f); setupDeck (rb, 2.0f, 6.0f, 100.0f);
+            double sRms = 0; std::vector<double> rms;
+            runDeck ({ &s, &r6, &r7, &rb }, 1.0, sRms, rms);
+            const double db6 = 20.0 * std::log10 (rms[1] / sRms);
+            const double db7 = 20.0 * std::log10 (rms[2] / sRms);
+            const double dbB = 20.0 * std::log10 (std::max (1e-9, rms[3]) / sRms);
+            std::printf ("deck xtalk: sender RMS = %.4f | track6 bleed = %.1f dB, track7 bleed = %.1f dB, deck B track6 = %.1f dB\n",
+                         sRms, db6, db7, dbB);
+            check (db6 > -56.0 && db6 < -42.0, "deck crosstalk: neighbour (+/-1) bleed roughly -48 dB at Xtalk 100 / Multi");
+            check (db7 < db6 - 10.0, "deck crosstalk: second neighbour (+/-2) bleeds less than the first (falloff)");
+            check (dbB < -90.0, "deck crosstalk: Deck B instance receives nothing from Deck A");
+        }
+        // Scenario 2: Xtalk 0 - the receiver neither sends nor
+        // receives, so its output stays silent.
+        {
+            P s, r;
+            setupDeck (s, 1.0f, 5.0f, 0.0f); setupDeck (r, 1.0f, 6.0f, 0.0f);
+            double sRms = 0; std::vector<double> rms;
+            runDeck ({ &s, &r }, 0.6, sRms, rms);
+            std::printf ("deck xtalk off: receiver RMS = %.8f (sender %.4f)\n", rms[1], sRms);
+            check (rms[1] < 1.0e-6, "deck crosstalk: absent (below -90 dB) when Xtalk is 0");
+        }
+    }
+    // === v1.2.0 TESTS (SPEC 5.5: Sync head + Mod Noise) ===
+    // --- Sync: at least 3 dB less 12 kHz gain at 15 ips, and the
+    // bump peak shifts up (58 -> ~81 Hz) ---
+    {
+        P pr; pr.prepareToPlay (SR, 512); setCommon (pr, 0, 0, 1, 0.0f);
+        const double g12Repro = gainAtFreq (pr, 12000.0, 0.25);
+        P ps; ps.prepareToPlay (SR, 512); setCommon (ps, 0, 0, 1, 0.0f); setParam (ps, P::headParameterID, 1.0f);
+        const double g12Sync = gainAtFreq (ps, 12000.0, 0.25);
+        const double diffDb = 20.0 * std::log10 (g12Repro / g12Sync);
+        std::printf ("Sync head @15 ips: 12 kHz gain Repro = %.3f, Sync = %.3f (%.2f dB less)\n", g12Repro, g12Sync, diffDb);
+        check (diffDb >= 3.0, "Sync reduces 12 kHz gain by >= 3 dB vs Repro at 15 ips");
+        P pb1; pb1.prepareToPlay (SR, 512); setCommon (pb1, 0, 0, 1, 0.0f); setParam (pb1, P::headParameterID, 1.0f);
+        const double s58 = gainAtFreq (pb1, 58.0, 0.25);
+        P pb2; pb2.prepareToPlay (SR, 512); setCommon (pb2, 0, 0, 1, 0.0f); setParam (pb2, P::headParameterID, 1.0f);
+        const double s81 = gainAtFreq (pb2, 81.0, 0.25);
+        P pb3; pb3.prepareToPlay (SR, 512); setCommon (pb3, 0, 0, 1, 0.0f);
+        const double r58 = gainAtFreq (pb3, 58.0, 0.25);
+        P pb4; pb4.prepareToPlay (SR, 512); setCommon (pb4, 0, 0, 1, 0.0f);
+        const double r81 = gainAtFreq (pb4, 81.0, 0.25);
+        std::printf ("bump peak: Repro gain58 = %.3f, gain81 = %.3f | Sync gain58 = %.3f, gain81 = %.3f\n", r58, r81, s58, s81);
+        check (r58 > r81 && s81 > s58, "Sync shifts the head-bump peak upward (58 -> ~81 Hz)");
+    }
+    // --- Mod Noise: hiss clings to a loud LF tone; no effect at
+    // Noise 0 ---
+    {
+        // Measurement method: a single-frequency DFT probe turned
+        // out to be unusable here (a deterministic non-harmonic
+        // component in the tone path sits ~20 dB above the per-bin
+        // hiss level and masks the ratio). Instead the hiss is
+        // isolated exactly: the tone path is deterministic, so
+        // subtracting a Noise-0 render of the same tone leaves the
+        // pure hiss (with its modulation) as the residual.
+        auto renderTone = [&] (float noise, float modNoise)
+        {
+            P p; p.prepareToPlay (SR, 512); setCommon (p, 0, 0, 1, 0.0f);
+            setParam (p, P::noiseParameterID, noise); setParam (p, P::modNoiseParameterID, modNoise);
+            long long idx = 0; return collect (p, 0.4, 0.5, 100.0, 0.9, idx);
+        };
+        auto residualRms = [&] (const std::vector<float>& x, const std::vector<float>& ref)
+        {
+            double sum = 0; const size_t n = std::min (x.size(), ref.size());
+            for (size_t i = 0; i < n; ++i) { const double d = (double) x[i] - ref[i]; sum += d * d; }
+            return std::sqrt (sum / (double) std::max<size_t> (1, n));
+        };
+        const auto xRef = renderTone (0.0f, 0.0f);
+        const double h0 = residualRms (renderTone (50.0f, 0.0f), xRef);
+        const double h100 = residualRms (renderTone (50.0f, 100.0f), xRef);
+        const double liftDb = 20.0 * std::log10 (h100 / std::max (1e-9, h0));
+        std::printf ("mod noise: isolated hiss RMS under a loud 100 Hz tone: Mod 0 = %.6f, Mod 100 = %.6f (lift %+.2f dB)\n", h0, h100, liftDb);
+        check (liftDb >= 2.0, "Mod Noise 100 / Noise 50 raises hiss during a loud LF tone by >= 2 dB");
+        // Noise 0: Mod Noise changes nothing (outputs identical).
+        P pa; pa.prepareToPlay (SR, 512); setCommon (pa, 0, 0, 1, 0.0f); setParam (pa, P::modNoiseParameterID, 0.0f);
+        long long ia = 0; auto xa = collect (pa, 0.3, 0.4, 100.0, 0.9, ia);
+        P pb; pb.prepareToPlay (SR, 512); setCommon (pb, 0, 0, 1, 0.0f); setParam (pb, P::modNoiseParameterID, 100.0f);
+        long long ib = 0; auto xb = collect (pb, 0.3, 0.4, 100.0, 0.9, ib);
+        double maxDiff = 0; for (size_t n = 0; n < std::min (xa.size(), xb.size()); ++n) maxDiff = std::max (maxDiff, (double) std::abs (xa[n] - xb[n]));
+        std::printf ("mod noise @Noise 0: max output difference Mod 100 vs Mod 0 = %.8f\n", maxDiff);
+        check (maxDiff < 1.0e-6, "Mod Noise has zero effect when Noise = 0");
     }
     std::printf ("%d checks, %d failures\n", checks, failures);
     std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "SOME CHECKS FAILED\n");
