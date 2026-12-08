@@ -11,7 +11,7 @@
 #   52544150  the same code as 8 hex digits, e.g. 52433241
 #   com.keiso.revitape      e.g. com.keiso.revicomp2a
 #   Analog tape saturator in the style of classic studio tape machines, combining recorder, tape formulation and tape speed models.    one line, no trademark product names
-#   1.0.0        e.g. 1.0.0
+#   1.2.0        e.g. 1.0.0
 #   Fx  e.g. "Fx Dynamics" (instrument: "Instrument")
 #   kAudioUnitType_Effect   kAudioUnitType_Effect (instrument:
 #                      kAudioUnitType_MusicDevice)
@@ -19,7 +19,7 @@
 cmake_minimum_required(VERSION 3.22)
 # Deployment target MUST be set before project() (standing rule).
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
-project(ReviTape VERSION 1.0.0)
+project(ReviTape VERSION 1.2.0)
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
@@ -47,10 +47,10 @@ target_link_libraries(ReviTape PRIVATE juce::juce_audio_utils juce::juce_audio_p
 # -DREVITAPE_BUILD_TESTS=ON and run the produced console app.
 option(REVITAPE_BUILD_TESTS "Build the DSP test harness" OFF)
 if(REVITAPE_BUILD_TESTS)
-    juce_add_console_app(ReviTapeTest PRODUCT_NAME "ReviTapeTest" VERSION 1.0.0)
+    juce_add_console_app(ReviTapeTest PRODUCT_NAME "ReviTapeTest" VERSION 1.2.0)
     juce_generate_juce_header(ReviTapeTest)
     target_sources(ReviTapeTest PRIVATE Test/TestMain.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ParameterSnapshot.h Source/PluginDSP.h)
-    target_compile_definitions(ReviTapeTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ReviTape" JucePlugin_Desc="Analog tape saturator in the style of classic studio tape machines, combining recorder, tape formulation and tape speed models." JucePlugin_Manufacturer="keiso" JucePlugin_ManufacturerCode=0x4b656973 JucePlugin_PluginCode=0x52544150 JucePlugin_VersionString="1.0.0")
+    target_compile_definitions(ReviTapeTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ReviTape" JucePlugin_Desc="Analog tape saturator in the style of classic studio tape machines, combining recorder, tape formulation and tape speed models." JucePlugin_Manufacturer="keiso" JucePlugin_ManufacturerCode=0x4b656973 JucePlugin_PluginCode=0x52544150 JucePlugin_VersionString="1.2.0")
     target_link_libraries(ReviTapeTest PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_basics PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()
 
@@ -61,9 +61,9 @@ endif()
 # clipped labels (standing rule, 2026-12-07).
 option(REVITAPE_BUILD_CAPTURE "Build the UI capture tool" OFF)
 if(REVITAPE_BUILD_CAPTURE)
-    juce_add_console_app(ReviTapeCapture PRODUCT_NAME "ReviTapeCapture" VERSION 1.0.0)
+    juce_add_console_app(ReviTapeCapture PRODUCT_NAME "ReviTapeCapture" VERSION 1.2.0)
     juce_generate_juce_header(ReviTapeCapture)
     target_sources(ReviTapeCapture PRIVATE Tools/CaptureMain.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ParameterSnapshot.h Source/PluginDSP.h)
-    target_compile_definitions(ReviTapeCapture PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ReviTape" JucePlugin_Desc="Analog tape saturator in the style of classic studio tape machines, combining recorder, tape formulation and tape speed models." JucePlugin_Manufacturer="keiso" JucePlugin_ManufacturerCode=0x4b656973 JucePlugin_PluginCode=0x52544150 JucePlugin_VersionString="1.0.0")
+    target_compile_definitions(ReviTapeCapture PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ReviTape" JucePlugin_Desc="Analog tape saturator in the style of classic studio tape machines, combining recorder, tape formulation and tape speed models." JucePlugin_Manufacturer="keiso" JucePlugin_ManufacturerCode=0x4b656973 JucePlugin_PluginCode=0x52544150 JucePlugin_VersionString="1.2.0")
     target_link_libraries(ReviTapeCapture PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_basics PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()
